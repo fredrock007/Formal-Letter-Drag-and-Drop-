@@ -1,0 +1,320 @@
+import React, { useMemo, useState, useEffect, useRef } from "react";
+import confetti from "canvas-confetti";
+
+// --- helpers ---
+const shuffle = (arr) => arr.map(v => [Math.random(), v]).sort((a,b)=>a[0]-b[0]).map(([,v])=>v);
+
+function Pill({children}){
+  return (
+    <div className="px-3 py-2 bg-white rounded-xl border border-gray-200 shadow-sm cursor-grab active:scale-95 select-none whitespace-pre-wrap">
+      {children}
+    </div>
+  );
+}
+
+function Drop({id, value, onDrop, isCorrect, disabled}){
+  const handleDrop = (e)=>{
+    e.preventDefault();
+    if(disabled) return;
+    const data = e.dataTransfer.getData("text/plain");
+    onDrop(id, data);
+  };
+  return (
+    <div
+      onDragOver={(e)=>{ if(!disabled) e.preventDefault(); }}
+      onDrop={handleDrop}
+      className={"min-h-[44px] bg-white/60 rounded-md border-2 transition-all flex items-center px-2 " +
+        (disabled ? "opacity-60 grayscale" : value ? (isCorrect? "border-emerald-500 ring-1 ring-emerald-200" : "border-rose-500 ring-1 ring-rose-200") : "border-dashed border-slate-300")}
+    >
+      <span className="text-sm text-slate-700 whitespace-pre-wrap">{value || (disabled? "(time's up)" : "(drop here)")}</span>
+    </div>
+  );
+}
+
+function Toast({show, message, onClose}){
+  const [visible, setVisible] = useState(show);
+  useEffect(()=>{ setVisible(show); if(show){ const t=setTimeout(()=> onClose?.(), 3500); return ()=> clearTimeout(t);} }, [show]);
+  if(!visible) return null;
+  return (
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50">
+      <div className="px-4 py-3 rounded-2xl shadow-xl bg-white/95 border flex items-center gap-3">
+        <span className="text-2xl">🎉</span>
+        <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-pink-600 to-violet-600 tracking-wide">
+          {message}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export default function App(){
+  // Gap‑fill tokens (content)
+  const correctMap = {
+    sender: "Mr Samuels\n34 honey suckle Road, Durbanville, Cape Town, 8001",
+    date: "1 September 2025",
+    receiver: "Customer Service Manager\nSchool Cafeteria Services\nCape Town 8001",
+    subject: "Subject: Complaint Regarding Cafeteria Food Quality",
+    salutation: "Dear Sir/Madam,",
+    opening: "I am writing to report a serious concern regarding the quality of food served in the school cafeteria on 29 August 2025.",
+    evidence: "The chicken wrap I purchased was undercooked; I experienced nausea afterwards. I have the receipt (Order #A1345).",
+    remedy: "I request a refund and a review of food-safety procedures to prevent recurrence.",
+    closing: "Sincerely,",
+    signature: "Mr Samuels"
+  };
+
+  const distractors = [
+    "Hey, you guys messed up my lunch!",
+    "Yo cafeteria fam,",
+    "Cheers",
+    "Fix this NOW!!!",
+  ];
+
+  const contentTokens = useMemo(()=>shuffle([...Object.values(correctMap), ...distractors]),[]);
+
+  const initBoard = Object.fromEntries(Object.keys(correctMap).map(k=>[k, ""]))
+  const [board, setBoard] = useState(initBoard);
+  const [used, setUsed] = useState({});
+  const [stage, setStage] = useState("fill"); // fill -> annotate
+  const [flash, setFlash] = useState(false);
+  const [timer, setTimer] = useState(60);
+  const [toastMsg, setToastMsg] = useState("");
+  const [showToast, setShowToast] = useState(false);
+
+  const timeUp = timer <= 0;
+
+  // countdown per part
+  useEffect(()=>{
+    if(timer > 0){
+      const t = setTimeout(()=> setTimer((v)=>v-1), 1000);
+      return ()=> clearTimeout(t);
+    }
+  }, [timer]);
+
+  const fireCelebrate = ()=>{
+    const burst = (particleRatio, opts)=> confetti({
+      ...opts,
+      origin: { y: 0.6 },
+      particleCount: Math.floor(300 * particleRatio)
+    });
+    burst(0.25, { spread: 26, startVelocity: 55 });
+    burst(0.2, { spread: 60 });
+    burst(0.35, { spread: 100, decay: 0.91, scalar: 0.8 });
+    burst(0.1, { spread: 120, startVelocity: 25, decay: 0.92, scalar: 1.2 });
+    burst(0.1, { spread: 120, startVelocity: 45 });
+  };
+
+  const handleDragStart = (e, text)=>{
+    if(timeUp) return; // disable dragging when time up
+    e.dataTransfer.setData("text/plain", text);
+  };
+
+  const handleDrop = (slotId, text)=>{
+    if(timeUp) return;
+    const prevToken = board[slotId];
+    const newBoard = {...board, [slotId]: text};
+    setBoard(newBoard);
+    const newUsed = {...used};
+    if(prevToken) delete newUsed[prevToken];
+    newUsed[text] = slotId;
+    setUsed(newUsed);
+  };
+
+  const isCorrect = (slotId)=> board[slotId] && board[slotId] === correctMap[slotId];
+  const filledCount = Object.keys(board).filter(k=>!!board[k]).length;
+  const correctCount = Object.keys(board).filter(k=>isCorrect(k)).length;
+  const allCorrect = correctCount === Object.keys(correctMap).length;
+
+  // celebrate Part A completion
+  const celebratedA = useRef(false);
+  useEffect(()=>{
+    if(allCorrect && stage === "fill" && !celebratedA.current){
+      celebratedA.current = true;
+      fireCelebrate();
+      setToastMsg("Well done! Part A complete — click Part B: Annotate ✨");
+      setShowToast(true);
+      setFlash(true); // make the Part B button flash
+    }
+  }, [allCorrect, stage]);
+
+  // Annotation labels stage
+  const labelMap = {
+    label_sender: "Sender’s Address",
+    label_date: "Date",
+    label_receiver: "Receiver’s Address",
+    label_subject: "Subject Line",
+    label_salutation: "Salutation",
+    label_opening: "Opening",
+    label_evidence: "Details / Evidence",
+    label_remedy: "Requested Remedy",
+    label_closing: "Closing",
+    label_signature: "Signature / Name",
+  };
+
+  const [labelBoard, setLabelBoard] = useState(Object.fromEntries(Object.keys(labelMap).map(k=>[k, ""])));
+  const [labelUsed, setLabelUsed] = useState({});
+  const labelTokens = useMemo(()=>shuffle(Object.values(labelMap)),[]);
+  const handleDropLabel = (slotId, text)=>{
+    if(timeUp) return;
+    const prev = labelBoard[slotId];
+    const nb = {...labelBoard, [slotId]: text};
+    setLabelBoard(nb);
+    const nu = {...labelUsed};
+    if(prev) delete nu[prev];
+    nu[text] = slotId;
+    setLabelUsed(nu);
+  };
+  const isLabelCorrect = (slotId)=> labelBoard[slotId] && labelBoard[slotId] === labelMap[slotId];
+  const labelCorrectCount = Object.keys(labelMap).filter(isLabelCorrect).length;
+  const allLabels = labelCorrectCount === Object.keys(labelMap).length;
+
+  // celebrate Part B completion
+  const celebratedB = useRef(false);
+  useEffect(()=>{
+    if(allLabels && stage === "annotate" && !celebratedB.current){
+      celebratedB.current = true;
+      fireCelebrate();
+      setToastMsg("Congratulations Scholar — you completed the activity and should now be proficient. Practice as much as you want.");
+      setShowToast(true);
+    }
+  }, [allLabels, stage]);
+
+  const resetAll = ()=>{
+    setBoard(initBoard); setUsed({}); setStage("fill"); setTimer(60); setFlash(false);
+    setLabelBoard(Object.fromEntries(Object.keys(labelMap).map(k=>[k, ""]))); setLabelUsed({});
+    celebratedA.current = false; celebratedB.current = false; setShowToast(false);
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-teal-100 text-slate-800 p-6">
+      <Toast show={showToast} message={toastMsg} onClose={()=> setShowToast(false)} />
+      <div className="max-w-5xl mx-auto">
+        <header className="mb-4 flex items-center justify-between">
+          <h1 className="text-2xl font-bold">Formal Complaint Letter — Drag & Drop Trainer</h1>
+          <div className="flex gap-2">
+            <button onClick={resetAll}
+              className="px-3 py-2 rounded-lg bg-white border shadow-sm hover:bg-slate-50">Reset</button>
+            <button onClick={()=> {setStage(stage === "fill" ? "annotate" : "fill"); setTimer(60);}}
+              className={`px-3 py-2 rounded-lg text-white shadow ${flash && stage==="fill" ? "animate-pulse bg-pink-600" : "bg-teal-600 hover:bg-teal-700"}`}>
+              {stage === "fill" ? "→ Part B: Annotate" : "← Part A: Gap Fill"}
+            </button>
+          </div>
+        </header>
+
+        <div className="text-sm mb-2">⏱ Time remaining: {timer}s {timeUp && <span className="text-rose-600 font-semibold">— Time's up! Press Reset or switch part.</span>}</div>
+
+        {stage === "fill" ? (
+          <>
+            <p className="mb-3 text-sm">Part A — Drag the <b>correct content</b> into each blank to complete the formal letter. Avoid the informal distractors.</p>
+            <div className="grid md:grid-cols-3 gap-4">
+              <aside className="md:col-span-1 bg-white/70 backdrop-blur rounded-xl border p-3 space-y-2 h-max">
+                <h2 className="font-semibold mb-2">Token Bank</h2>
+                <div className="grid gap-2">
+                  {contentTokens.map((t, idx)=> (
+                    <div key={idx} draggable={!timeUp} onDragStart={(e)=>handleDragStart(e, t)} className={"opacity-100 " + (used[t] ? "opacity-40" : "") }>
+                      <Pill>{t}</Pill>
+                    </div>
+                  ))}
+                </div>
+              </aside>
+              <main className="md:col-span-2 bg-white rounded-xl border shadow-sm p-5 space-y-3">
+                <div className="text-xs uppercase tracking-wide text-slate-500">Sender’s Address</div>
+                <Drop disabled={timeUp} id="sender" value={board.sender} onDrop={handleDrop} isCorrect={isCorrect("sender")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Date</div>
+                <Drop disabled={timeUp} id="date" value={board.date} onDrop={handleDrop} isCorrect={isCorrect("date")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Receiver’s Address</div>
+                <Drop disabled={timeUp} id="receiver" value={board.receiver} onDrop={handleDrop} isCorrect={isCorrect("receiver")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Subject</div>
+                <Drop disabled={timeUp} id="subject" value={board.subject} onDrop={handleDrop} isCorrect={isCorrect("subject")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Salutation</div>
+                <Drop disabled={timeUp} id="salutation" value={board.salutation} onDrop={handleDrop} isCorrect={isCorrect("salutation")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Opening</div>
+                <Drop disabled={timeUp} id="opening" value={board.opening} onDrop={handleDrop} isCorrect={isCorrect("opening")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Details / Evidence</div>
+                <Drop disabled={timeUp} id="evidence" value={board.evidence} onDrop={handleDrop} isCorrect={isCorrect("evidence")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Requested Remedy</div>
+                <Drop disabled={timeUp} id="remedy" value={board.remedy} onDrop={handleDrop} isCorrect={isCorrect("remedy")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Closing</div>
+                <Drop disabled={timeUp} id="closing" value={board.closing} onDrop={handleDrop} isCorrect={isCorrect("closing")} />
+                <div className="text-xs uppercase tracking-wide text-slate-500">Signature / Name</div>
+                <Drop disabled={timeUp} id="signature" value={board.signature} onDrop={handleDrop} isCorrect={isCorrect("signature")} />
+                <div className="mt-4 flex items-center justify-between text-sm">
+                  <div>Filled: <b>{filledCount}</b> / {Object.keys(correctMap).length} · Correct: <b className={allCorrect?"text-emerald-600":""}>{correctCount}</b></div>
+                  {allCorrect && <div className="text-emerald-700 font-semibold">Great! Letter complete. Proceed to Part B to annotate.</div>}
+                </div>
+              </main>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mb-3 text-sm">Part B — Drag the <b>section labels</b> to the right places on the completed letter.</p>
+            <div className="grid md:grid-cols-3 gap-4">
+              <aside className="md:col-span-1 bg-white/70 backdrop-blur rounded-xl border p-3 space-y-2 h-max">
+                <h2 className="font-semibold mb-2">Label Bank</h2>
+                <div className="grid gap-2">
+                  {labelTokens.map((t, idx)=> (
+                    <div key={idx} draggable={!timeUp} onDragStart={(e)=>handleDragStart(e, t)} className={"opacity-100 " + (labelUsed[t] ? "opacity-40" : "") }>
+                      <Pill>{t}</Pill>
+                    </div>
+                  ))}
+                </div>
+              </aside>
+              <main className="md:col-span-2 bg-white rounded-xl border shadow-sm p-5 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 whitespace-pre-wrap">{board.sender || correctMap.sender}</div>
+                  <Drop disabled={timeUp} id="label_sender" value={labelBoard.label_sender} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_sender")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.date || correctMap.date}</div>
+                  <Drop disabled={timeUp} id="label_date" value={labelBoard.label_date} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_date")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 whitespace-pre-wrap">{board.receiver || correctMap.receiver}</div>
+                  <Drop disabled={timeUp} id="label_receiver" value={labelBoard.label_receiver} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_receiver")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.subject || correctMap.subject}</div>
+                  <Drop disabled={timeUp} id="label_subject" value={labelBoard.label_subject} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_subject")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.salutation || correctMap.salutation}</div>
+                  <Drop disabled={timeUp} id="label_salutation" value={labelBoard.label_salutation} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_salutation")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.opening || correctMap.opening}</div>
+                  <Drop disabled={timeUp} id="label_opening" value={labelBoard.label_opening} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_opening")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.evidence || correctMap.evidence}</div>
+                  <Drop disabled={timeUp} id="label_evidence" value={labelBoard.label_evidence} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_evidence")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.remedy || correctMap.remedy}</div>
+                  <Drop disabled={timeUp} id="label_remedy" value={labelBoard.label_remedy} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_remedy")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.closing || correctMap.closing}</div>
+                  <Drop disabled={timeUp} id="label_closing" value={labelBoard.label_closing} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_closing")} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="flex-1">{board.signature || correctMap.signature}</div>
+                  <Drop disabled={timeUp} id="label_signature" value={labelBoard.label_signature} onDrop={handleDropLabel} isCorrect={isLabelCorrect("label_signature")} />
+                </div>
+                <div className="mt-4 flex items-center justify-between text-sm">
+                  <div>Correct labels: <b>{labelCorrectCount}</b> / {Object.keys(labelMap).length}</div>
+                  {allLabels && (
+                    <div className="text-emerald-700 font-extrabold text-lg">🎉 Congratulations Scholar, you completed the activity and should now be proficient. Practice as much as you want.</div>
+                  )}
+                </div>
+              </main>
+            </div>
+          </>
+        )}
+
+        <footer className="mt-6 text-xs text-slate-500 flex items-center justify-between">
+          <span>Tip: On touch screens, long-press a token to start dragging.</span>
+          <span className="text-[10px]">© 2025 <span className="font-semibold">FredRock007</span></span>
+        </footer>
+      </div>
+    </div>
+  );
+}
